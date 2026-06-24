@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Math Battle — Jeu</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    body { overflow: hidden; }
+
+    .game-layout {
+      display: flex;
+      flex-direction: column;
+      height: 100dvh;
+      max-width: 640px;
+      margin: 0 auto;
+      padding: 12px 16px env(safe-area-inset-bottom);
+      gap: 10px;
+    }
+
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+
+    .score-chip {
+      background: var(--card);
+      border: 1.5px solid var(--card2);
+      border-radius: 10px;
+      padding: 6px 14px;
+      font-weight: 900;
+      font-size: 0.9rem;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .mini-scores {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      flex-shrink: 0;
+    }
+    .mini-chip {
+      background: var(--card);
+      border: 1.5px solid var(--card2);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .mini-chip.me { border-color: var(--yellow); }
+
+    .q-section { flex-shrink: 0; }
+    .kb-section { flex-shrink: 0; }
+    .answer-section { flex-shrink: 0; }
+
+    /* Barre de progression questions */
+    .q-progress {
+      display: flex;
+      gap: 4px;
+    }
+    .q-dot {
+      flex: 1;
+      height: 5px;
+      background: var(--card2);
+      border-radius: 99px;
+      transition: background .3s;
+    }
+    .q-dot.done    { background: var(--green); }
+    .q-dot.current { background: var(--yellow); }
+  </style>
+</head>
+<body>
+
+  <div class="game-layout">
+
+    <!-- Barre du haut -->
+    <div class="top-bar">
+      <div class="score-chip">
+        <span id="my-emoji">🦊</span>
+        <span id="my-score-top">0 pts</span>
+      </div>
+
+      <div style="display:flex; flex-direction:column; align-items:center; gap:4px;">
+        <div class="timer-label" id="timer-label">20</div>
+        <div style="width:80px;">
+          <div class="timer-bar-wrap">
+            <div class="timer-bar" id="timer-bar" style="width:100%"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="score-chip">
+        Q <span id="q-num">1</span>/10
+      </div>
+    </div>
+
+    <!-- Progression des questions -->
+    <div class="q-progress" id="q-progress"></div>
+
+    <!-- Mini scores adversaires -->
+    <div class="mini-scores" id="mini-scores"></div>
+
+    <!-- Question -->
+    <div class="q-section question-box">
+      <div class="question-category" id="q-category">—</div>
+      <div class="question-text" id="q-text">Chargement…</div>
+    </div>
+
+    <!-- Affichage de la réponse tapée -->
+    <div class="answer-section">
+      <div class="answer-display" id="answer-display">_</div>
+    </div>
+
+    <!-- Clavier virtuel -->
+    <div class="kb-section virtual-keyboard">
+      <div class="kb-row">
+        <button class="kb-key" onclick="kbInput('7')">7</button>
+        <button class="kb-key" onclick="kbInput('8')">8</button>
+        <button class="kb-key" onclick="kbInput('9')">9</button>
+      </div>
+      <div class="kb-row">
+        <button class="kb-key" onclick="kbInput('4')">4</button>
+        <button class="kb-key" onclick="kbInput('5')">5</button>
+        <button class="kb-key" onclick="kbInput('6')">6</button>
+      </div>
+      <div class="kb-row">
+        <button class="kb-key" onclick="kbInput('1')">1</button>
+        <button class="kb-key" onclick="kbInput('2')">2</button>
+        <button class="kb-key" onclick="kbInput('3')">3</button>
+      </div>
+      <div class="kb-row" style="grid-template-columns:1fr 2fr 1fr;">
+        <button class="kb-key kb-key-neg" onclick="kbNeg()">±</button>
+        <button class="kb-key" onclick="kbInput('0')" style="font-size:1.5rem;">0</button>
+        <button class="kb-key kb-key-del" onclick="kbDel()">⌫</button>
+      </div>
+      <div class="kb-row-action">
+        <button class="kb-key kb-key-del" onclick="kbClear()" style="font-size:1rem;">✕ Effacer</button>
+        <button class="kb-key kb-key-ok" onclick="submitAnswer()">✓ Valider</button>
+      </div>
+    </div>
+
+  </div>
+
+  <!-- Feedback flash -->
+  <div class="feedback-flash" id="feedback-flash">✓</div>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/questions.js"></script>
+
+  <script>
+    const playerId  = sessionStorage.getItem('playerId');
+    const pseudo    = sessionStorage.getItem('pseudo');
+    const avatarIdx = parseInt(sessionStorage.getItem('avatarIdx') || '0');
+    const emoji     = sessionStorage.getItem('emoji') || '🦊';
+    const gameId    = sessionStorage.getItem('gameId');
+
+    if (!playerId || !gameId) { window.location.href = 'index.html'; }
+
+    document.getElementById('my-emoji').textContent = emoji;
+
+    // ── État local ─────────────────────────────────────────
+    let currentQ    = 0;
+    let questions   = [];
+    let myScore     = 0;
+    let answered    = false;
+    let timerSec    = 20;
+    let timerInterval = null;
+    let qStartTime  = null;
+    const QUESTION_DURATION = 20;
+    const TOTAL_QUESTIONS   = 10;
+
+    // ── Clavier virtuel ─────────────────────────────────────
+    let inputVal = '';
+
+    function kbInput(digit) {
+      if (inputVal.length >= 6) return;
+      if (digit === '0' && inputVal === '') return; // pas de zéro seul au début
+      inputVal += digit;
+      updateDisplay();
+    }
+
+    function kbDel() {
+      inputVal = inputVal.slice(0, -1);
+      updateDisplay();
+    }
+
+    function kbClear() {
+      inputVal = '';
+      updateDisplay();
+    }
+
+    function kbNeg() {
+      if (inputVal.startsWith('-')) {
+        inputVal = inputVal.slice(1);
+      } else if (inputVal !== '') {
+        inputVal = '-' + inputVal;
+      }
+      updateDisplay();
+    }
+
+    function updateDisplay() {
+      const d = document.getElementById('answer-display');
+      d.textContent = inputVal === '' ? '_' : inputVal;
+      d.className = 'answer-display' + (inputVal ? ' active' : '');
+    }
+
+    // ── Soumission ───────────────────────────────────────────
+    async function submitAnswer() {
+      if (answered || inputVal === '') return;
+
+      const q = questions[currentQ];
+      if (!q) return;
+
+      const userAnswer = parseInt(inputVal, 10);
+      const correct    = userAnswer === q.answer;
+      const elapsed    = (Date.now() - qStartTime) / 1000;
+
+      // Bonus vitesse : plus on répond vite, plus on gagne
+      let pts = 0;
+      if (correct) {
+        const speedBonus = Math.round(q.points * (1 - elapsed / QUESTION_DURATION) * 0.5);
+        pts = q.points + Math.max(0, speedBonus);
+      }
+
+      answered = true;
+      myScore += pts;
+
+      // Feedback visuel
+      showFeedback(correct, pts);
+
+      // Sauvegarder dans Firebase
+      await db.ref(`games/${gameId}/players/${playerId}`).update({ score: myScore });
+      await db.ref(`games/${gameId}/players/${playerId}/answers/${currentQ}`).set({
+        answer:  userAnswer,
+        correct,
+        pts,
+        elapsed: Math.round(elapsed * 10) / 10
+      });
+
+      document.getElementById('my-score-top').textContent = `${myScore} pts`;
+    }
+
+    // ── Feedback ─────────────────────────────────────────────
+    function showFeedback(correct, pts) {
+      const d = document.getElementById('answer-display');
+      const f = document.getElementById('feedback-flash');
+
+      if (correct) {
+        d.className = 'answer-display correct';
+        f.textContent = `+${pts} pts ✓`;
+        f.className   = 'feedback-flash show';
+      } else {
+        d.className = 'answer-display wrong';
+        f.textContent = `✗ ${questions[currentQ].answer}`;
+        f.className   = 'feedback-flash wrong show';
+      }
+
+      setTimeout(() => { f.className = 'feedback-flash'; }, 1500);
+    }
+
+    // ── Timer ────────────────────────────────────────────────
+    function startTimer(startedAt) {
+      clearInterval(timerInterval);
+      qStartTime = startedAt;
+      answered   = false;
+      inputVal   = '';
+      updateDisplay();
+
+      timerInterval = setInterval(() => {
+        const elapsed = (Date.now() - startedAt) / 1000;
+        const remaining = Math.max(0, QUESTION_DURATION - elapsed);
+        const pct = (remaining / QUESTION_DURATION) * 100;
+
+        document.getElementById('timer-label').textContent = Math.ceil(remaining);
+        document.getElementById('timer-label').className   = 'timer-label' + (remaining < 6 ? ' danger' : '');
+
+        const bar = document.getElementById('timer-bar');
+        bar.style.width      = pct + '%';
+        bar.className        = 'timer-bar' + (remaining < 6 ? ' danger' : '');
+
+        if (remaining <= 0) {
+          clearInterval(timerInterval);
+          if (!answered) {
+            // Timeout — marquer comme raté
+            answered = true;
+            const d = document.getElementById('answer-display');
+            d.className = 'answer-display wrong';
+            d.textContent = `✗ ${questions[currentQ]?.answer ?? '—'}`;
+          }
+        }
+      }, 200);
+    }
+
+    // ── Barre de progression questions ───────────────────────
+    function renderQProgress(current) {
+      const wrap = document.getElementById('q-progress');
+      wrap.innerHTML = Array.from({ length: TOTAL_QUESTIONS }, (_, i) => `
+        <div class="q-dot ${i < current ? 'done' : i === current ? 'current' : ''}"></div>
+      `).join('');
+    }
+
+    // ── Mini scores ──────────────────────────────────────────
+    function renderMiniScores(players) {
+      const sorted = Object.entries(players)
+        .sort(([,a],[,b]) => (b.score||0) - (a.score||0));
+
+      document.getElementById('mini-scores').innerHTML = sorted.map(([id, p]) => `
+        <div class="mini-chip ${id === playerId ? 'me' : ''}">
+          <span>${p.emoji || '🦊'}</span>
+          <span>${p.pseudo}</span>
+          <span style="color:var(--yellow); font-family:'Space Grotesk',monospace;">${p.score || 0}</span>
+        </div>
+      `).join('');
+    }
+
+    // ── Affiche une question ─────────────────────────────────
+    function showQuestion(q, idx) {
+      document.getElementById('q-num').textContent      = idx + 1;
+      document.getElementById('q-category').textContent =
+        (CATEGORY_EMOJI[q.category] || '') + ' ' + q.category.toUpperCase()
+        + `  ·  ${q.points} pts`;
+      document.getElementById('q-text').textContent = q.question;
+      renderQProgress(idx);
+    }
+
+    // ── Écoute Firebase ──────────────────────────────────────
+    function listen() {
+      db.ref(`games/${gameId}`).on('value', snap => {
+        const game = snap.val();
+        if (!game) return;
+
+        questions = game.questions || [];
+
+        // Scores des autres joueurs
+        renderMiniScores(game.players || {});
+
+        // Numéro de question courant
+        const qIdx = game.currentQ || 0;
+
+        // Nouvelle question ?
+        if (qIdx !== currentQ) {
+          currentQ = qIdx;
+          answered = false;
+          inputVal = '';
+          updateDisplay();
+        }
+
+        if (game.status === 'finished') {
+          window.location.href = 'results.html';
+          return;
+        }
+
+        if (game.status === 'playing' && questions[qIdx]) {
+          showQuestion(questions[qIdx], qIdx);
+          if (game.qStartedAt) startTimer(game.qStartedAt);
+        }
+      });
+
+      // Avancement piloté par le "maître" (premier joueur dans la liste)
+      // Logique : quand tout le monde a répondu OU timer écoulé → question suivante
+      db.ref(`games/${gameId}`).on('value', snap => {
+        const game = snap.val();
+        if (!game || game.status !== 'playing') return;
+
+        const players   = game.players || {};
+        const playerIds = Object.keys(players);
+        const masterId  = playerIds[0]; // premier joueur = maître de session
+
+        if (masterId !== playerId) return; // seul le maître avance
+
+        const qIdx      = game.currentQ || 0;
+        const qStartedAt = game.qStartedAt || Date.now();
+        const elapsed   = (Date.now() - qStartedAt) / 1000;
+
+        // Compte ceux qui ont répondu à cette question
+        const answered  = playerIds.filter(id =>
+          players[id]?.answers?.[qIdx] !== undefined
+        ).length;
+
+        const allAnswered = answered === playerIds.length;
+        const timesUp     = elapsed >= QUESTION_DURATION + 1;
+
+        if ((allAnswered || timesUp) && !game._advancing) {
+          // Marquer qu'on avance pour éviter les doublons
+          db.ref(`games/${gameId}/_advancing`).set(true);
+
+          setTimeout(async () => {
+            if (qIdx + 1 < TOTAL_QUESTIONS) {
+              await db.ref(`games/${gameId}`).update({
+                currentQ:    qIdx + 1,
+                qStartedAt:  Date.now(),
+                _advancing:  false
+              });
+            } else {
+              await db.ref(`games/${gameId}`).update({ status: 'finished' });
+            }
+          }, allAnswered ? 1800 : 500);
+        }
+      });
+    }
+
+    // ── Init ─────────────────────────────────────────────────
+    async function init() {
+      // Démarre la première question si on est maître
+      const snap = await db.ref(`games/${gameId}`).once('value');
+      const game = snap.val();
+      if (!game) { window.location.href = 'index.html'; return; }
+
+      const players  = game.players || {};
+      const masterId = Object.keys(players)[0];
+
+      if (masterId === playerId && !game.qStartedAt) {
+        await db.ref(`games/${gameId}`).update({
+          currentQ:   0,
+          qStartedAt: Date.now() + 1000  // 1s de délai pour que tout le monde charge
+        });
+      }
+
+      listen();
+    }
+
+    init();
+
+    // ── Clavier physique (pour tests sur PC) ─────────────────
+    window.addEventListener('keydown', e => {
+      if (e.key >= '0' && e.key <= '9') kbInput(e.key);
+      else if (e.key === 'Backspace') kbDel();
+      else if (e.key === 'Enter')  submitAnswer();
+      else if (e.key === '-') kbNeg();
+    });
+  </script>
+
+</body>
+</html>

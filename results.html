@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Math Battle — Résultats</title>
+  <link rel="stylesheet" href="css/style.css">
+  <style>
+    @keyframes pop {
+      0%   { transform: scale(0.5); opacity:0; }
+      70%  { transform: scale(1.1); }
+      100% { transform: scale(1); opacity:1; }
+    }
+    .pop { animation: pop .5s ease forwards; }
+
+    .result-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      background: var(--card);
+      border-radius: 12px;
+      padding: 14px 18px;
+      border: 1.5px solid var(--card2);
+    }
+    .result-row.me  { border-color: var(--yellow); background: rgba(255,210,63,0.07); }
+    .result-row.p1  { border-color: #FFD700; background: rgba(255,215,0,0.07); }
+
+    .rank-badge {
+      width: 36px; height: 36px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1rem;
+      font-weight: 900;
+      flex-shrink: 0;
+      background: var(--card2);
+    }
+    .rank-badge.gold   { background: #FFD700; color: #3a2d00; }
+    .rank-badge.silver { background: #A0AEC0; color: #1a1a2e; }
+    .rank-badge.bronze { background: #CD7F32; color: #fff; }
+
+    .my-rank-banner {
+      background: linear-gradient(135deg, var(--blue), var(--purple));
+      border-radius: var(--radius);
+      padding: 24px;
+      text-align: center;
+      width: 100%;
+    }
+  </style>
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="logo">Math<span>Battle</span> 🚀</div>
+  </header>
+
+  <main class="page" style="gap:18px;">
+
+    <!-- Bannière de résultat personnel -->
+    <div class="my-rank-banner pop" id="my-rank-banner">
+      <div style="font-size:3.5rem; margin-bottom:8px;" id="result-trophy">🏆</div>
+      <div style="font-size:1.6rem; font-weight:900; margin-bottom:4px;" id="result-title">Tu es 1er !</div>
+      <div style="font-size:1rem; color:rgba(255,255,255,0.7); font-weight:600;" id="result-sub">Score final</div>
+      <div style="font-size:3rem; font-weight:900; margin-top:8px; font-family:'Space Grotesk',monospace;" id="my-final-score">0 pts</div>
+    </div>
+
+    <!-- Classement complet -->
+    <div class="card" style="display:flex; flex-direction:column; gap:10px;">
+      <div class="card-title">🏅 Classement final</div>
+      <div id="ranking-list" style="display:flex; flex-direction:column; gap:8px;">
+        <div style="color:var(--muted); font-weight:600; font-size:0.9rem;">Chargement…</div>
+      </div>
+    </div>
+
+    <!-- Détail questions -->
+    <div class="card" id="my-detail" style="display:flex; flex-direction:column; gap:10px;">
+      <div class="card-title">📊 Tes réponses</div>
+      <div id="detail-list" style="display:flex; flex-direction:column; gap:6px;">
+        <div style="color:var(--muted); font-weight:600; font-size:0.9rem;">Chargement…</div>
+      </div>
+    </div>
+
+    <!-- Boutons -->
+    <div style="display:flex; flex-direction:column; gap:12px; width:100%;">
+      <button class="btn btn-primary" onclick="playAgain()">Rejouer 🚀</button>
+      <a href="index.html" class="btn btn-secondary" onclick="goHome()">Accueil</a>
+    </div>
+
+  </main>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/questions.js"></script>
+
+  <script>
+    const playerId  = sessionStorage.getItem('playerId');
+    const pseudo    = sessionStorage.getItem('pseudo');
+    const avatarIdx = parseInt(sessionStorage.getItem('avatarIdx') || '0');
+    const emoji     = sessionStorage.getItem('emoji') || '🦊';
+    const gameId    = sessionStorage.getItem('gameId');
+
+    if (!playerId || !gameId) { window.location.href = 'index.html'; }
+
+    const RANKS  = ['gold','silver','bronze'];
+    const MEDALS = ['🥇','🥈','🥉'];
+    const MSGS   = [
+      ['Champion des maths ! 🔥', 'Score parfait !'],
+      ['Bravo ! Très bien joué', 'Continue comme ça !'],
+      ['Belle performance !',     'Encore un effort !'],
+      ['Bien essayé !',           'Tu peux faire mieux !'],
+      ['Continue de t\'entraîner !', 'La prochaine fois !']
+    ];
+
+    async function loadResults() {
+      const snap = await db.ref(`games/${gameId}`).once('value');
+      const game = snap.val();
+      if (!game) { window.location.href = 'index.html'; return; }
+
+      const players   = Object.entries(game.players || {});
+      const questions = game.questions || [];
+
+      // Trier par score décroissant
+      players.sort(([,a],[,b]) => (b.score||0) - (a.score||0));
+
+      const myRank = players.findIndex(([id]) => id === playerId);
+      const myData = players[myRank];
+      const myScore = myData ? (myData[1].score || 0) : 0;
+
+      // Bannière perso
+      const msgIdx = Math.min(myRank, MSGS.length - 1);
+      document.getElementById('result-trophy').textContent    = MEDALS[myRank] || '🎮';
+      document.getElementById('result-title').textContent     = myRank === 0
+        ? `Champion${pseudo ? ' ' + pseudo : ''} ! 🔥`
+        : (myRank + 1) + (myRank + 1 === 2 ? 'ème' : 'ème') + ' place !';
+      document.getElementById('result-sub').textContent       = MSGS[msgIdx][1];
+      document.getElementById('my-final-score').textContent   = `${myScore} pts`;
+
+      // Classement
+      const list = document.getElementById('ranking-list');
+      list.innerHTML = players.map(([id, p], i) => {
+        const isMe = id === playerId;
+        const badge = i < 3 ? RANKS[i] : '';
+        return `
+          <div class="result-row ${isMe ? 'me' : ''} ${i === 0 ? 'p1' : ''}">
+            <div class="rank-badge ${badge}">${i < 3 ? MEDALS[i] : i + 1}</div>
+            <span style="font-size:1.4rem;">${p.emoji || '🦊'}</span>
+            <div style="flex:1; font-weight:800; font-size:1rem;">
+              ${p.pseudo}${isMe ? ' <span style="font-size:0.7rem;color:var(--muted);">(toi)</span>' : ''}
+            </div>
+            <div style="font-weight:900; font-size:1.1rem; color:var(--yellow); font-family:\'Space Grotesk\',monospace;">
+              ${p.score || 0} pts
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Détail de mes réponses
+      const myAnswers = myData ? (myData[1].answers || {}) : {};
+      const detailList = document.getElementById('detail-list');
+      detailList.innerHTML = questions.map((q, i) => {
+        const ans = myAnswers[i];
+        const ok  = ans?.correct;
+        return `
+          <div style="
+            display:flex; align-items:center; gap:10px;
+            padding:8px 12px; border-radius:8px;
+            background:${ok ? 'rgba(29,201,139,0.1)' : 'rgba(242,84,91,0.1)'};
+            border:1px solid ${ok ? 'var(--green)' : 'var(--red)'};
+            font-size:0.85rem;
+          ">
+            <span style="font-size:1rem;">${ok ? '✅' : '❌'}</span>
+            <span style="flex:1; font-weight:700; color:var(--muted);">${q.question}</span>
+            <span style="font-weight:900; color:${ok ? 'var(--green)' : 'var(--red)'};">
+              ${ans ? ans.answer : '—'} ${ok ? `(+${ans?.pts || 0})` : `(≠ ${q.answer})`}
+            </span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function playAgain() {
+      sessionStorage.removeItem('gameId');
+      window.location.href = 'lobby.html';
+    }
+
+    function goHome() {
+      if (playerId) db.ref(`players/${playerId}/online`).set(false);
+      sessionStorage.clear();
+    }
+
+    loadResults();
+  </script>
+
+</body>
+</html>

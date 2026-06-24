@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Math Battle — Lobby</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+  <header class="site-header">
+    <div class="logo">Math<span>Battle</span> 🚀</div>
+  </header>
+
+  <main class="page">
+
+    <!-- Info joueur -->
+    <div class="card" style="display:flex; align-items:center; gap:16px;">
+      <div class="score-avatar" id="my-avatar" style="width:48px;height:48px;font-size:1.6rem;"></div>
+      <div>
+        <div style="font-weight:900; font-size:1.1rem;" id="my-pseudo">—</div>
+        <div style="font-size:0.85rem; color:var(--muted); font-weight:600;">Prêt à jouer !</div>
+      </div>
+      <div style="margin-left:auto;">
+        <a href="index.html" class="btn btn-secondary btn-sm" onclick="leaveGame()">Quitter</a>
+      </div>
+    </div>
+
+    <!-- État de la partie -->
+    <div class="card" id="status-card" style="text-align:center;">
+      <div class="card-title">Statut</div>
+      <div id="game-status-text" style="font-size:1.2rem; font-weight:800; margin-bottom:16px;">
+        Recherche d'une partie...
+      </div>
+      <div class="waiting-anim" id="waiting-anim">
+        <span></span><span></span><span></span>
+      </div>
+      <div id="countdown-display" style="display:none; font-size:4rem; font-weight:900; color:var(--yellow);">
+        3
+      </div>
+    </div>
+
+    <!-- Joueurs connectés -->
+    <div class="card">
+      <div class="card-title">Joueurs en attente <span id="player-count" style="color:var(--yellow);">0</span></div>
+      <div class="lobby-list" id="player-list"></div>
+    </div>
+
+    <!-- Infos partie -->
+    <div class="card" style="text-align:center; padding:16px;">
+      <p style="color:var(--muted); font-size:0.9rem; font-weight:600; line-height:1.6;">
+        🎮 <strong style="color:var(--text);">10 questions</strong> · ⏱️ <strong style="color:var(--text);">20 secondes</strong> par question<br>
+        La partie démarre automatiquement avec <strong style="color:var(--yellow);">2+ joueurs</strong> !
+      </p>
+    </div>
+
+  </main>
+
+  <!-- Firebase -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+  <script src="js/firebase-config.js"></script>
+  <script src="js/questions.js"></script>
+
+  <script>
+    const playerId = sessionStorage.getItem('playerId');
+    const pseudo   = sessionStorage.getItem('pseudo');
+    const avatarIdx = parseInt(sessionStorage.getItem('avatarIdx') || '0');
+    const emoji    = sessionStorage.getItem('emoji') || '🦊';
+
+    if (!playerId || !pseudo) { window.location.href = 'index.html'; }
+
+    // Affiche infos du joueur
+    document.getElementById('my-pseudo').textContent = pseudo;
+    const myAv = document.getElementById('my-avatar');
+    myAv.textContent = emoji;
+    myAv.classList.add(`av${avatarIdx}`);
+
+    let gameId = null;
+    let gameRef = null;
+    let redirecting = false;
+
+    // ── Trouver ou créer une partie ───────────────────────
+    async function findOrCreateGame() {
+      // Cherche une partie "waiting" avec < 8 joueurs
+      const gamesSnap = await db.ref('games')
+        .orderByChild('status')
+        .equalTo('waiting')
+        .once('value');
+
+      const games = gamesSnap.val() || {};
+      let found = null;
+
+      for (const [id, g] of Object.entries(games)) {
+        const players = Object.keys(g.players || {});
+        if (players.length < 8) {
+          found = id;
+          break;
+        }
+      }
+
+      if (found) {
+        gameId = found;
+      } else {
+        // Crée une nouvelle partie
+        const qs = getRandomQuestions(10);
+        gameId = db.ref('games').push().key;
+        await db.ref(`games/${gameId}`).set({
+          status:    'waiting',
+          createdAt: Date.now(),
+          questions: qs,
+          currentQ:  0,
+          players:   {}
+        });
+      }
+
+      sessionStorage.setItem('gameId', gameId);
+
+      // Rejoindre
+      await db.ref(`games/${gameId}/players/${playerId}`).set({
+        pseudo,
+        avatarIdx,
+        emoji,
+        score:   0,
+        answers: {}
+      });
+      db.ref(`games/${gameId}/players/${playerId}`).onDisconnect().remove();
+
+      // Écouter la partie
+      listenToGame();
+    }
+
+    // ── Écoute la partie ──────────────────────────────────
+    function listenToGame() {
+      gameRef = db.ref(`games/${gameId}`);
+
+      gameRef.on('value', snap => {
+        const game = snap.val();
+        if (!game) return;
+
+        const players = game.players || {};
+        const count   = Object.keys(players).length;
+        renderPlayers(players);
+
+        // Si la partie est lancée → redirect
+        if (game.status === 'playing' && !redirecting) {
+          redirecting = true;
+          window.location.href = 'game.html';
+          return;
+        }
+
+        // 2+ joueurs → lancer un countdown
+        if (game.status === 'waiting' && count >= 2 && !game.startingAt) {
+          // Seul le "premier" joueur (créateur) initie le countdown
+          const firstPlayer = Object.keys(players)[0];
+          if (firstPlayer === playerId) {
+            db.ref(`games/${gameId}/startingAt`).set(Date.now() + 5000);
+          }
+        }
+
+        // Countdown affiché
+        if (game.startingAt) {
+          const remaining = Math.ceil((game.startingAt - Date.now()) / 1000);
+          showCountdown(Math.max(1, remaining));
+
+          if (Date.now() >= game.startingAt) {
+            // Le premier joueur démarre la partie
+            const firstPlayer = Object.keys(players)[0];
+            if (firstPlayer === playerId) {
+              db.ref(`games/${gameId}`).update({ status: 'playing', startedAt: Date.now() });
+            }
+          }
+        } else {
+          hideCountdown(count);
+        }
+      });
+    }
+
+    function renderPlayers(players) {
+      const list  = document.getElementById('player-list');
+      const count = Object.keys(players).length;
+      document.getElementById('player-count').textContent = count;
+
+      list.innerHTML = Object.entries(players).map(([id, p]) => `
+        <div class="lobby-player">
+          <span class="dot"></span>
+          <span style="font-size:1.3rem;">${p.emoji || '🦊'}</span>
+          <span>${p.pseudo}</span>
+          ${id === playerId ? '<span style="margin-left:auto;font-size:0.75rem;color:var(--muted);font-weight:700;">MOI</span>' : ''}
+        </div>
+      `).join('');
+    }
+
+    function showCountdown(n) {
+      document.getElementById('waiting-anim').style.display   = 'none';
+      document.getElementById('countdown-display').style.display = 'block';
+      document.getElementById('countdown-display').textContent  = n;
+      document.getElementById('game-status-text').textContent   = '⚡ La partie commence dans…';
+    }
+
+    function hideCountdown(count) {
+      document.getElementById('waiting-anim').style.display   = 'flex';
+      document.getElementById('countdown-display').style.display = 'none';
+      document.getElementById('game-status-text').textContent =
+        count < 2
+          ? 'En attente d\'autres joueurs…'
+          : `${count} joueur${count>1?'s':''} prêt${count>1?'s':''}`;
+    }
+
+    function leaveGame() {
+      if (gameId && playerId) {
+        db.ref(`games/${gameId}/players/${playerId}`).remove();
+      }
+      if (playerId) {
+        db.ref(`players/${playerId}/online`).set(false);
+      }
+    }
+
+    window.addEventListener('beforeunload', leaveGame);
+
+    findOrCreateGame();
+  </script>
+
+</body>
+</html>
